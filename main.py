@@ -51,6 +51,7 @@ def main():
     pending = {}  # client_id -> ("core" | "grid", qty_or_None)
     anchor = None
     order_no = 0
+    warmup_bars = 0
 
     out = sys.stdout
     for line in sys.stdin:
@@ -64,6 +65,9 @@ def main():
             symbol = msg["symbols"][0]["symbol"]
             cash = int(msg["capital"]["quote_units"])
             equity = cash
+            # Warm-up batches carry real bars but every order decided on
+            # one is rejected, so the bot watches them and holds its fire.
+            warmup_bars = int(msg.get("warmup_bars") or 0)
             continue
 
         if kind == "done":
@@ -133,12 +137,19 @@ def main():
         core_qty = max(0, position_qty - grid_qty)
 
         # The anchor trails the highest close since the last grid buy.
+        # It keeps trailing through warm-up bars, so the grid is armed
+        # with real history when the scored window starts.
         if anchor is None:
             anchor = close
         elif close > anchor:
             anchor = close
 
         orders = []
+        if seq < warmup_bars:
+            out.write(json.dumps({"type": "reply", "seq": seq, "orders": []}) + "\n")
+            out.flush()
+            continue
+
         spendable = cash
 
         # Core: top up toward 70% of equity when it drifts $50 below target.
